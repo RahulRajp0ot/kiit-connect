@@ -42,6 +42,19 @@ public class AdminSettingsService {
             settings.setDefaultDailySpeedChatLimit(100);
             settings = settingsRepository.save(settings);
         }
+        if (settings.getDefaultDailySwipeLimit() <= 0) {
+            settings.setDefaultDailySwipeLimit(5);
+            settings = settingsRepository.save(settings);
+        }
+        if (settings.getAllowedDomains() == null || settings.getAllowedDomains().isEmpty()) {
+            Set<String> domains = new HashSet<>();
+            domains.add("kiit.ac.in");
+            settings.setAllowedDomains(domains);
+            settings = settingsRepository.save(settings);
+        } else if (!settings.getAllowedDomains().contains("kiit.ac.in")) {
+            settings.getAllowedDomains().add("kiit.ac.in");
+            settings = settingsRepository.save(settings);
+        }
         if (settings.getSpeedChatDisabledMessage() == null || settings.getSpeedChatDisabledMessage().isBlank()) {
             settings.setSpeedChatDisabledMessage("Speed Connect (1-on-1 Chat) is temporarily paused by administrator for maintenance. Check back soon! ⚡");
             settings = settingsRepository.save(settings);

@@ -19,6 +19,7 @@ public class DataInitializer implements CommandLineRunner {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final JdbcTemplate jdbcTemplate;
+    private final com.kiit.dating.service.AdminSettingsService adminSettingsService;
 
     @Value("${app.admin.email:admin@kiit.ac.in}")
     private String adminEmail;
@@ -43,6 +44,9 @@ public class DataInitializer implements CommandLineRunner {
         } catch (Exception ignored) {}
         try {
             jdbcTemplate.execute("ALTER TABLE matches DROP CONSTRAINT IF EXISTS matches_status_check");
+        } catch (Exception ignored) {}
+        try {
+            adminSettingsService.getSettings();
         } catch (Exception ignored) {}
 
         // ── 1. Admin Account & Security Hardening ────────────────────────────
