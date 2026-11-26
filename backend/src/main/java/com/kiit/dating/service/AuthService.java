@@ -4,13 +4,16 @@ import com.kiit.dating.dto.*;
 import com.kiit.dating.entity.User;
 import com.kiit.dating.repository.UserRepository;
 import com.kiit.dating.security.JwtUtil;
+import com.kiit.dating.security.LoginRateLimiter;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.DisabledException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -25,6 +28,7 @@ public class AuthService {
     private final AuthenticationManager authenticationManager;
     private final AdminSettingsService adminSettingsService;
     private final OtpService otpService;
+    private final LoginRateLimiter loginRateLimiter;
 
     public Map<String, Object> sendVerificationOtp(String email) {
         if (email == null || email.isBlank()) {
@@ -90,19 +94,42 @@ public class AuthService {
     }
 
     public AuthResponse login(LoginRequest request) {
-        User user = userRepository.findByEmail(request.getEmail().toLowerCase())
-                .orElseThrow(() -> new BadCredentialsException("Invalid email or password"));
+        String cleanEmail = request.getEmail() != null ? request.getEmail().toLowerCase().trim() : "";
 
-        if (!user.isActive()) {
-            throw new DisabledException("Your account has been deactivated by admin. Contact admin@kiit.ac.in");
+        // Brute-force protection: Check if account is temporarily locked
+        if (loginRateLimiter.isLocked(cleanEmail)) {
+            long remainingMinutes = loginRateLimiter.getRemainingLockoutMinutes(cleanEmail);
+            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
+                    "Too many failed login attempts. Account temporarily locked. Please try again after " + remainingMinutes + " minute(s).");
         }
 
-        authenticationManager.authenticate(
-                new UsernamePasswordAuthenticationToken(request.getEmail().toLowerCase(), request.getPassword())
-        );
+        try {
+            User user = userRepository.findByEmail(cleanEmail)
+                    .orElseThrow(() -> new BadCredentialsException("Invalid email or password"));
 
-        String token = jwtUtil.generateToken(user);
-        return buildAuthResponse(user, token);
+            if (!user.isActive()) {
+                throw new DisabledException("Your account has been deactivated by admin. Contact campus admin.");
+            }
+
+            authenticationManager.authenticate(
+                    new UsernamePasswordAuthenticationToken(cleanEmail, request.getPassword())
+            );
+
+            // Successful authentication: clear failure count
+            loginRateLimiter.recordSuccess(cleanEmail);
+
+            String token = jwtUtil.generateToken(user);
+            return buildAuthResponse(user, token);
+        } catch (BadCredentialsException e) {
+            loginRateLimiter.recordFailure(cleanEmail);
+            int remaining = loginRateLimiter.getRemainingAttempts(cleanEmail);
+            if (remaining > 0) {
+                throw new BadCredentialsException("Invalid email or password. " + remaining + " attempt(s) remaining before temporary lockout.");
+            } else {
+                throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
+                        "Too many failed login attempts. Account temporarily locked for 15 minutes.");
+            }
+        }
     }
 
     public Map<String, Object> sendForgotPasswordOtp(String email) {

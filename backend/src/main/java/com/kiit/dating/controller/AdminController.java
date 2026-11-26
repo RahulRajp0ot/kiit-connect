@@ -28,6 +28,7 @@ import com.kiit.dating.dto.AdminMatchMessageDTO;
 import com.kiit.dating.service.MatchService;
 import com.kiit.dating.service.ChatService;
 import com.kiit.dating.service.EmailService;
+import org.springframework.security.crypto.password.PasswordEncoder;
 
 @RestController
 @RequestMapping("/api/admin")
@@ -42,6 +43,32 @@ public class AdminController {
     private final MatchService matchService;
     private final ChatService chatService;
     private final EmailService emailService;
+    private final PasswordEncoder passwordEncoder;
+
+    // ── Admin Security ────────────────────────────────────
+    @PutMapping("/change-password")
+    public ResponseEntity<Map<String, Object>> changeAdminPassword(
+            @AuthenticationPrincipal User currentUser,
+            @RequestBody Map<String, String> body) {
+        String currentPassword = body.get("currentPassword");
+        String newPassword = body.get("newPassword");
+
+        if (newPassword == null || newPassword.length() < 8) {
+            throw new IllegalArgumentException("New password must be at least 8 characters long");
+        }
+
+        User user = userRepository.findById(currentUser.getId())
+                .orElseThrow(() -> new IllegalArgumentException("Admin user not found"));
+
+        if (currentPassword == null || !passwordEncoder.matches(currentPassword, user.getPassword())) {
+            throw new IllegalArgumentException("Current password is incorrect");
+        }
+
+        user.setPassword(passwordEncoder.encode(newPassword));
+        userRepository.save(user);
+
+        return ResponseEntity.ok(Map.of("success", true, "message", "Admin password changed successfully."));
+    }
 
     // ── User Management ──────────────────────────────────
     @GetMapping("/users")

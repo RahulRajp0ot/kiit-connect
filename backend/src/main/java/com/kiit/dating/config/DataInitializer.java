@@ -3,6 +3,7 @@ package com.kiit.dating.config;
 import com.kiit.dating.entity.User;
 import com.kiit.dating.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -18,6 +19,12 @@ public class DataInitializer implements CommandLineRunner {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final JdbcTemplate jdbcTemplate;
+
+    @Value("${app.admin.email:admin@kiit.ac.in}")
+    private String adminEmail;
+
+    @Value("${app.admin.password:KiitAdmin#2026!SecureKey}")
+    private String adminPassword;
 
     @Override
     public void run(String... args) {
@@ -38,18 +45,49 @@ public class DataInitializer implements CommandLineRunner {
             jdbcTemplate.execute("ALTER TABLE matches DROP CONSTRAINT IF EXISTS matches_status_check");
         } catch (Exception ignored) {}
 
-        // ── 1. Admin Account ──────────────────────────────────────────────────
-        seedUserIfNotExists(User.builder()
-                .name("KIIT Admin")
-                .email("admin@kiit.ac.in")
-                .password(passwordEncoder.encode("admin1234"))
-                .gender(User.Gender.OTHER)
-                .role(User.Role.ADMIN)
-                .active(true)
-                .profileComplete(true)
-                .bio("Campus dating platform administrator 🛡️")
-                .college("KIIT University")
-                .build());
+        // ── 1. Admin Account & Security Hardening ────────────────────────────
+        String normalizedAdminEmail = (adminEmail != null && !adminEmail.isBlank())
+                ? adminEmail.toLowerCase().trim()
+                : "admin@kiit.ac.in";
+        String effectiveAdminPassword = (adminPassword != null && !adminPassword.isBlank())
+                ? adminPassword
+                : "KiitAdmin#2026!SecureKey";
+
+        // Demote any unauthorized user who might have been granted ADMIN role by an intruder
+        try {
+            userRepository.findAll().stream()
+                    .filter(u -> u.getRole() == User.Role.ADMIN && !u.getEmail().equalsIgnoreCase(normalizedAdminEmail))
+                    .forEach(unauthorizedAdmin -> {
+                        unauthorizedAdmin.setRole(User.Role.USER);
+                        userRepository.save(unauthorizedAdmin);
+                    });
+        } catch (Exception ignored) {}
+
+        // Force reset/reclaim the authorized admin account with the secure password
+        userRepository.findByEmail(normalizedAdminEmail).ifPresentOrElse(
+                adminUser -> {
+                    adminUser.setPassword(passwordEncoder.encode(effectiveAdminPassword));
+                    adminUser.setRole(User.Role.ADMIN);
+                    adminUser.setActive(true);
+                    adminUser.setApprovalStatus(User.ApprovalStatus.APPROVED);
+                    adminUser.setProfileComplete(true);
+                    userRepository.save(adminUser);
+                },
+                () -> {
+                    userRepository.save(User.builder()
+                            .name("KIIT Admin")
+                            .email(normalizedAdminEmail)
+                            .password(passwordEncoder.encode(effectiveAdminPassword))
+                            .gender(User.Gender.OTHER)
+                            .role(User.Role.ADMIN)
+                            .approvalStatus(User.ApprovalStatus.APPROVED)
+                            .active(true)
+                            .profileComplete(true)
+                            .bio("Campus dating platform administrator 🛡️")
+                            .college("KIIT University")
+                            .build());
+                }
+        );
 
         // ── 2. FEMALE STUDENTS (5 Profiles) ──────────────────────────────────
 

@@ -163,6 +163,9 @@ export class ApiService {
   adminRemoveDomain(domain: string): Observable<any> {
     return this.http.delete(`${this.base}/admin/settings/domains/${encodeURIComponent(domain)}`);
   }
+  adminChangePassword(currentPassword: string, newPassword: string): Observable<any> {
+    return this.http.put<any>(`${this.base}/admin/change-password`, { currentPassword, newPassword });
+  }
 
   // Admin User Profile Management
   adminGetUser(id: number): Observable<any> {

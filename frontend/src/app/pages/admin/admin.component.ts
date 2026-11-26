@@ -238,6 +238,34 @@ import { AuthService } from '../../core/services/auth.service';
                 </button>
               </div>
             </mat-card>
+
+            <!-- 4. Admin Security & Password Change -->
+            <mat-card class="control-card compact" style="border: 1px solid #fecaca; background: #fffafb;">
+              <div class="card-top">
+                <div class="card-icon-wrap" style="background: #fee2e2; color: #dc2626;">
+                  <mat-icon>lock</mat-icon>
+                </div>
+                <div>
+                  <h3 class="card-heading" style="color: #991b1b;">Admin Password & Security</h3>
+                  <p class="card-subheading">Update admin credentials to keep campus safe (min 8 characters)</p>
+                </div>
+              </div>
+
+              <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 10px;">
+                <mat-form-field appearance="outline" style="margin-bottom: -10px;">
+                  <mat-label>Current Password</mat-label>
+                  <input matInput type="password" [(ngModel)]="currentAdminPass" placeholder="Current password">
+                </mat-form-field>
+                <mat-form-field appearance="outline" style="margin-bottom: -10px;">
+                  <mat-label>New Strong Password</mat-label>
+                  <input matInput type="password" [(ngModel)]="newAdminPass" placeholder="Min 8 characters">
+                </mat-form-field>
+                <button mat-raised-button color="warn" (click)="changeAdminPassword()" [disabled]="changingPassword || !currentAdminPass || !newAdminPass || newAdminPass.length < 8">
+                  <mat-icon>security</mat-icon>
+                  <span>{{ changingPassword ? 'Updating...' : 'Update Admin Password' }}</span>
+                </button>
+              </div>
+            </mat-card>
           </div>
         </div>
 
@@ -2305,6 +2333,9 @@ export class AdminComponent implements OnInit {
   };
 
   newDomain = '';
+  currentAdminPass = '';
+  newAdminPass = '';
+  changingPassword = false;
 
   activeTab: 'students' | 'pendingMatches' | 'speedChat' | 'matchedChats' = 'students';
   speedChatSessions: any[] = [];
@@ -2434,6 +2465,27 @@ export class AdminComponent implements OnInit {
       next: (res: any) => {
         this.settings = res;
         this.snack.open(`Domain @${domain} removed`, 'OK', { duration: 2000 });
+      }
+    });
+  }
+
+  changeAdminPassword() {
+    if (!this.currentAdminPass || !this.newAdminPass || this.newAdminPass.length < 8) {
+      this.snack.open('New password must be at least 8 characters long', 'OK', { duration: 3000 });
+      return;
+    }
+    this.changingPassword = true;
+    this.api.adminChangePassword(this.currentAdminPass, this.newAdminPass).subscribe({
+      next: () => {
+        this.changingPassword = false;
+        this.currentAdminPass = '';
+        this.newAdminPass = '';
+        this.snack.open('Admin password updated successfully! 🛡️', 'OK', { duration: 4000 });
+      },
+      error: (err: any) => {
+        this.changingPassword = false;
+        const msg = err?.error?.message || 'Failed to update admin password. Check current password.';
+        this.snack.open(msg, 'Dismiss', { duration: 4000 });
       }
     });
   }
