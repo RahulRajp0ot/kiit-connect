@@ -1,8 +1,6 @@
 package com.kiit.dating.config;
 
-import com.kiit.dating.entity.AppSettings;
 import com.kiit.dating.entity.User;
-import com.kiit.dating.repository.AppSettingsRepository;
 import com.kiit.dating.repository.UserRepository;
 import com.kiit.dating.service.AdminSettingsService;
 import lombok.RequiredArgsConstructor;
@@ -11,7 +9,6 @@ import org.springframework.boot.CommandLineRunner;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -24,21 +21,16 @@ public class DataInitializer implements CommandLineRunner {
     private final PasswordEncoder passwordEncoder;
     private final JdbcTemplate jdbcTemplate;
     private final AdminSettingsService adminSettingsService;
-    private final AppSettingsRepository appSettingsRepository;
 
-    @Value("${app.admin.email:admin@kiit.ac.in}")
-    private String adminEmail;
-
-    @Value("${app.admin.password:KiitAdmin#2026!SecureKey}")
-    private String adminPassword;
+    @Value("${ADMIN_EMAIL:}")
+    private String envAdminEmail;
 
     @Value("${ADMIN_PASSWORD:}")
     private String envAdminPassword;
 
     @Override
-    @Transactional
     public void run(String... args) {
-        // Ensure database columns and nullability are relaxed for match chat & recovery migrations
+        // Ensure database columns and nullability are relaxed for match chat
         try {
             jdbcTemplate.execute("ALTER TABLE messages ALTER COLUMN content DROP NOT NULL");
         } catch (Exception ignored) {}
@@ -54,182 +46,296 @@ public class DataInitializer implements CommandLineRunner {
         try {
             jdbcTemplate.execute("ALTER TABLE matches DROP CONSTRAINT IF EXISTS matches_status_check");
         } catch (Exception ignored) {}
+
+        // Ensure app_settings row exists and add one-time clean reset marker
         try {
-            jdbcTemplate.execute("ALTER TABLE app_settings ADD COLUMN IF NOT EXISTS recovery_v2_applied BOOLEAN DEFAULT FALSE");
+            adminSettingsService.getSettings();
+        } catch (Exception ignored) {}
+        try {
+            jdbcTemplate.execute("ALTER TABLE app_settings ADD COLUMN IF NOT EXISTS db_reset_v3_done BOOLEAN DEFAULT FALSE");
         } catch (Exception ignored) {}
 
-        AppSettings settings = adminSettingsService.getSettings();
-        boolean runOneTimeRecovery = !settings.isRecoveryV2Applied();
+        performOneTimeCleanResetPreservingAdmin();
 
-        // ── 1. Admin Account & Security Hardening ────────────────────────────
-        String normalizedAdminEmail = (adminEmail != null && !adminEmail.isBlank())
-                ? adminEmail.toLowerCase().trim()
-                : "admin@kiit.ac.in";
-        String effectiveAdminPassword = (adminPassword != null && !adminPassword.isBlank())
-                ? adminPassword
-                : "KiitAdmin#2026!SecureKey";
-        boolean hasExplicitEnvPassword = envAdminPassword != null && !envAdminPassword.isBlank();
-
-        // Demote unauthorized ADMINs on every boot, and also demote any MODERATORs during recovery sweep
+        // ── 1. Admin Account (Only create if NO admin account exists in DB) ──
+        boolean adminExists = false;
         try {
-            userRepository.findAll().stream()
-                    .filter(u -> !u.getEmail().equalsIgnoreCase(normalizedAdminEmail))
-                    .filter(u -> u.getRole() == User.Role.ADMIN
-                            || (runOneTimeRecovery && u.getRole() == User.Role.MODERATOR))
-                    .forEach(unauthorizedStaff -> {
-                        unauthorizedStaff.setRole(User.Role.USER);
-                        userRepository.save(unauthorizedStaff);
-                    });
+            Integer adminCount = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM users WHERE role = 'ADMIN'", Integer.class);
+            adminExists = adminCount != null && adminCount > 0;
         } catch (Exception ignored) {}
 
-        // Reclaim / create authorized admin account
-        userRepository.findByEmail(normalizedAdminEmail).ifPresentOrElse(
-                adminUser -> {
-                    if (runOneTimeRecovery || hasExplicitEnvPassword) {
-                        adminUser.setPassword(passwordEncoder.encode(effectiveAdminPassword));
-                    }
-                    if (runOneTimeRecovery) {
-                        adminUser.setName("KIIT Admin");
-                        adminUser.setBio("Campus dating platform administrator 🛡️");
-                        adminUser.setCollege("KIIT University");
-                    }
-                    adminUser.setRole(User.Role.ADMIN);
-                    adminUser.setActive(true);
-                    adminUser.setApprovalStatus(User.ApprovalStatus.APPROVED);
-                    adminUser.setProfileComplete(true);
-                    userRepository.save(adminUser);
-                },
-                () -> userRepository.save(User.builder()
-                        .name("KIIT Admin")
-                        .email(normalizedAdminEmail)
-                        .password(passwordEncoder.encode(effectiveAdminPassword))
-                        .gender(User.Gender.OTHER)
-                        .role(User.Role.ADMIN)
-                        .approvalStatus(User.ApprovalStatus.APPROVED)
-                        .active(true)
-                        .profileComplete(true)
-                        .bio("Campus dating platform administrator 🛡️")
-                        .college("KIIT University")
-                        .build())
-        );
+        if (!adminExists) {
+            String fallbackEmail = (envAdminEmail != null && !envAdminEmail.isBlank())
+                    ? envAdminEmail.toLowerCase().trim()
+                    : "admin@kiit.ac.in";
+            String fallbackPass = (envAdminPassword != null && !envAdminPassword.isBlank())
+                    ? envAdminPassword
+                    : "admin1234";
 
-        // ── 2. Default Campus Profiles (Restore if tampered during incident) ──
-        List<User> defaultStudents = List.of(
-                // FEMALE STUDENTS (5 Profiles)
-                User.builder()
-                        .name("Priya Sharma").email("priya@kiit.ac.in")
-                        .gender(User.Gender.FEMALE).dateOfBirth(LocalDate.of(2003, 5, 14))
-                        .bio("CS '25 | Coffee addict ☕ | Weekend coder & Taylor Swift fan 🎵")
-                        .interests(List.of("Coding", "Music", "Coffee", "Travel"))
-                        .photoUrls(List.of("https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=600"))
-                        .build(),
-                User.builder()
-                        .name("Ananya Dash").email("ananya@kiit.ac.in")
-                        .gender(User.Gender.FEMALE).dateOfBirth(LocalDate.of(2002, 11, 20))
-                        .bio("Biotech '24 | Foodie 🍕 | Looking for badminton partner & chai companion 🏸")
-                        .interests(List.of("Badminton", "Food", "Photography", "Books"))
-                        .photoUrls(List.of("https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=600"))
-                        .build(),
-                User.builder()
-                        .name("Sneha Mohapatra").email("sneha@kiit.ac.in")
-                        .gender(User.Gender.FEMALE).dateOfBirth(LocalDate.of(2003, 9, 8))
-                        .bio("ETC '25 | Kathak dancer 💃 | Sunset chaser & dog lover 🐾")
-                        .interests(List.of("Dance", "Pets", "Art", "Anime"))
-                        .photoUrls(List.of("https://images.unsplash.com/photo-1524504388940-b1c1722653e1?w=600"))
-                        .build(),
-                User.builder()
-                        .name("Riya Sen").email("riya@kiit.ac.in")
-                        .gender(User.Gender.FEMALE).dateOfBirth(LocalDate.of(2004, 2, 17))
-                        .bio("Civil '26 | Poetry & late-night acoustic sessions 🎸 | Introvert till you get to know me")
-                        .interests(List.of("Guitar", "Poetry", "Stargazing", "Indie Music"))
-                        .photoUrls(List.of("https://images.unsplash.com/photo-1517841905240-472988babdf9?w=600"))
-                        .build(),
-                User.builder()
-                        .name("Ishita Roy").email("ishita@kiit.ac.in")
-                        .gender(User.Gender.FEMALE).dateOfBirth(LocalDate.of(2003, 12, 3))
-                        .bio("Law '25 | Debate champion ⚖️ | Always ready for momo runs in Campus 6")
-                        .interests(List.of("Debate", "Food", "Fashion", "Movies"))
-                        .photoUrls(List.of("https://images.unsplash.com/photo-1529626455594-4ff0802cfb7e?w=600"))
-                        .build(),
-                // MALE STUDENTS (5 Profiles)
-                User.builder()
-                        .name("Rahul Verma").email("rahul@kiit.ac.in")
-                        .gender(User.Gender.MALE).dateOfBirth(LocalDate.of(2002, 8, 10))
-                        .bio("Mechanical '24 | Guitarist 🎸 | Football on weekends ⚽ | Campus 3 regular")
-                        .interests(List.of("Guitar", "Football", "Gaming", "Fitness"))
-                        .photoUrls(List.of("https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=600"))
-                        .build(),
-                User.builder()
-                        .name("Arjun Patnaik").email("arjun@kiit.ac.in")
-                        .gender(User.Gender.MALE).dateOfBirth(LocalDate.of(2003, 3, 25))
-                        .bio("IT '25 | Film buff 🎬 | Always down for midnight campus walks & deep talks")
-                        .interests(List.of("Cinema", "Anime", "Cycling", "Tech"))
-                        .photoUrls(List.of("https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=600"))
-                        .build(),
-                User.builder()
-                        .name("Devansh Mishra").email("devansh@kiit.ac.in")
-                        .gender(User.Gender.MALE).dateOfBirth(LocalDate.of(2003, 7, 19))
-                        .bio("CS '25 | Gym enthusiast 🏋️‍♂️ | Hackathon geek | Let's grab coffee at CCD")
-                        .interests(List.of("Fitness", "Coding", "Startups", "Coffee"))
-                        .photoUrls(List.of("https://images.unsplash.com/photo-1492562080023-ab3db95bfbce?w=600"))
-                        .build(),
-                User.builder()
-                        .name("Rohan Panda").email("rohan@kiit.ac.in")
-                        .gender(User.Gender.MALE).dateOfBirth(LocalDate.of(2002, 10, 12))
-                        .bio("Aerospace '24 | Drone enthusiast ✈️ | Street photography & weekend road trips 🏍️")
-                        .interests(List.of("Photography", "Biking", "Travel", "Drones"))
-                        .photoUrls(List.of("https://images.unsplash.com/photo-1539571696357-5a69c17a67c6?w=600"))
-                        .build(),
-                User.builder()
-                        .name("Aditya Sahoo").email("aditya@kiit.ac.in")
-                        .gender(User.Gender.MALE).dateOfBirth(LocalDate.of(2004, 1, 30))
-                        .bio("ECE '26 | Music producer 🎧 | Formula 1 fan 🏎️ | Sarcasm is my love language")
-                        .interests(List.of("Music", "Formula 1", "Gaming", "Memes"))
-                        .photoUrls(List.of("https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?w=600"))
-                        .build()
-        );
-
-        for (User seed : defaultStudents) {
-            seedOrRestoreStudent(seed, runOneTimeRecovery);
+            seedUserIfNotExists(User.builder()
+                    .name("KIIT Admin")
+                    .email(fallbackEmail)
+                    .password(passwordEncoder.encode(fallbackPass))
+                    .gender(User.Gender.OTHER)
+                    .role(User.Role.ADMIN)
+                    .active(true)
+                    .profileComplete(true)
+                    .bio("Campus dating platform administrator 🛡️")
+                    .college("KIIT University")
+                    .build());
         }
 
-        if (runOneTimeRecovery) {
-            settings.setRecoveryV2Applied(true);
-            appSettingsRepository.save(settings);
-        }
+        // ── 2. FEMALE STUDENTS (5 Profiles) ──────────────────────────────────
+
+        // Female 1: Priya Sharma
+        seedUserIfNotExists(User.builder()
+                .name("Priya Sharma")
+                .email("priya@kiit.ac.in")
+                .password(passwordEncoder.encode("password123"))
+                .gender(User.Gender.FEMALE)
+                .role(User.Role.USER)
+                .dateOfBirth(LocalDate.of(2003, 5, 14))
+                .bio("CS '25 | Coffee addict ☕ | Weekend coder & Taylor Swift fan 🎵")
+                .interests(List.of("Coding", "Music", "Coffee", "Travel"))
+                .photoUrls(List.of("https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=600"))
+                .active(true)
+                .profileComplete(true)
+                .college("KIIT University")
+                .build());
+
+        // Female 2: Ananya Dash
+        seedUserIfNotExists(User.builder()
+                .name("Ananya Dash")
+                .email("ananya@kiit.ac.in")
+                .password(passwordEncoder.encode("password123"))
+                .gender(User.Gender.FEMALE)
+                .role(User.Role.USER)
+                .dateOfBirth(LocalDate.of(2002, 11, 20))
+                .bio("Biotech '24 | Foodie 🍕 | Looking for badminton partner & chai companion 🏸")
+                .interests(List.of("Badminton", "Food", "Photography", "Books"))
+                .photoUrls(List.of("https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=600"))
+                .active(true)
+                .profileComplete(true)
+                .college("KIIT University")
+                .build());
+
+        // Female 3: Sneha Mohapatra
+        seedUserIfNotExists(User.builder()
+                .name("Sneha Mohapatra")
+                .email("sneha@kiit.ac.in")
+                .password(passwordEncoder.encode("password123"))
+                .gender(User.Gender.FEMALE)
+                .role(User.Role.USER)
+                .dateOfBirth(LocalDate.of(2003, 9, 8))
+                .bio("ETC '25 | Kathak dancer 💃 | Sunset chaser & dog lover 🐾")
+                .interests(List.of("Dance", "Pets", "Art", "Anime"))
+                .photoUrls(List.of("https://images.unsplash.com/photo-1524504388940-b1c1722653e1?w=600"))
+                .active(true)
+                .profileComplete(true)
+                .college("KIIT University")
+                .build());
+
+        // Female 4: Riya Sen
+        seedUserIfNotExists(User.builder()
+                .name("Riya Sen")
+                .email("riya@kiit.ac.in")
+                .password(passwordEncoder.encode("password123"))
+                .gender(User.Gender.FEMALE)
+                .role(User.Role.USER)
+                .dateOfBirth(LocalDate.of(2004, 2, 17))
+                .bio("Civil '26 | Poetry & late-night acoustic sessions 🎸 | Introvert till you get to know me")
+                .interests(List.of("Guitar", "Poetry", "Stargazing", "Indie Music"))
+                .photoUrls(List.of("https://images.unsplash.com/photo-1517841905240-472988babdf9?w=600"))
+                .active(true)
+                .profileComplete(true)
+                .college("KIIT University")
+                .build());
+
+        // Female 5: Ishita Roy
+        seedUserIfNotExists(User.builder()
+                .name("Ishita Roy")
+                .email("ishita@kiit.ac.in")
+                .password(passwordEncoder.encode("password123"))
+                .gender(User.Gender.FEMALE)
+                .role(User.Role.USER)
+                .dateOfBirth(LocalDate.of(2003, 12, 3))
+                .bio("Law '25 | Debate champion ⚖️ | Always ready for momo runs in Campus 6")
+                .interests(List.of("Debate", "Food", "Fashion", "Movies"))
+                .photoUrls(List.of("https://images.unsplash.com/photo-1529626455594-4ff0802cfb7e?w=600"))
+                .active(true)
+                .profileComplete(true)
+                .college("KIIT University")
+                .build());
+
+        // ── 3. MALE STUDENTS (5 Profiles) ────────────────────────────────────
+
+        // Male 1: Rahul Verma
+        seedUserIfNotExists(User.builder()
+                .name("Rahul Verma")
+                .email("rahul@kiit.ac.in")
+                .password(passwordEncoder.encode("password123"))
+                .gender(User.Gender.MALE)
+                .role(User.Role.USER)
+                .dateOfBirth(LocalDate.of(2002, 8, 10))
+                .bio("Mechanical '24 | Guitarist 🎸 | Football on weekends ⚽ | Campus 3 regular")
+                .interests(List.of("Guitar", "Football", "Gaming", "Fitness"))
+                .photoUrls(List.of("https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=600"))
+                .active(true)
+                .profileComplete(true)
+                .college("KIIT University")
+                .build());
+
+        // Male 2: Arjun Patnaik
+        seedUserIfNotExists(User.builder()
+                .name("Arjun Patnaik")
+                .email("arjun@kiit.ac.in")
+                .password(passwordEncoder.encode("password123"))
+                .gender(User.Gender.MALE)
+                .role(User.Role.USER)
+                .dateOfBirth(LocalDate.of(2003, 3, 25))
+                .bio("IT '25 | Film buff 🎬 | Always down for midnight campus walks & deep talks")
+                .interests(List.of("Cinema", "Anime", "Cycling", "Tech"))
+                .photoUrls(List.of("https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=600"))
+                .active(true)
+                .profileComplete(true)
+                .college("KIIT University")
+                .build());
+
+        // Male 3: Devansh Mishra
+        seedUserIfNotExists(User.builder()
+                .name("Devansh Mishra")
+                .email("devansh@kiit.ac.in")
+                .password(passwordEncoder.encode("password123"))
+                .gender(User.Gender.MALE)
+                .role(User.Role.USER)
+                .dateOfBirth(LocalDate.of(2003, 7, 19))
+                .bio("CS '25 | Gym enthusiast 🏋️‍♂️ | Hackathon geek | Let's grab coffee at CCD")
+                .interests(List.of("Fitness", "Coding", "Startups", "Coffee"))
+                .photoUrls(List.of("https://images.unsplash.com/photo-1492562080023-ab3db95bfbce?w=600"))
+                .active(true)
+                .profileComplete(true)
+                .college("KIIT University")
+                .build());
+
+        // Male 4: Rohan Panda
+        seedUserIfNotExists(User.builder()
+                .name("Rohan Panda")
+                .email("rohan@kiit.ac.in")
+                .password(passwordEncoder.encode("password123"))
+                .gender(User.Gender.MALE)
+                .role(User.Role.USER)
+                .dateOfBirth(LocalDate.of(2002, 10, 12))
+                .bio("Aerospace '24 | Drone enthusiast ✈️ | Street photography & weekend road trips 🏍️")
+                .interests(List.of("Photography", "Biking", "Travel", "Drones"))
+                .photoUrls(List.of("https://images.unsplash.com/photo-1539571696357-5a69c17a67c6?w=600"))
+                .active(true)
+                .profileComplete(true)
+                .college("KIIT University")
+                .build());
+
+        // Male 5: Aditya Sahoo
+        seedUserIfNotExists(User.builder()
+                .name("Aditya Sahoo")
+                .email("aditya@kiit.ac.in")
+                .password(passwordEncoder.encode("password123"))
+                .gender(User.Gender.MALE)
+                .role(User.Role.USER)
+                .dateOfBirth(LocalDate.of(2004, 1, 30))
+                .bio("ECE '26 | Music producer 🎧 | Formula 1 fan 🏎️ | Sarcasm is my love language")
+                .interests(List.of("Music", "Formula 1", "Gaming", "Memes"))
+                .photoUrls(List.of("https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?w=600"))
+                .active(true)
+                .profileComplete(true)
+                .college("KIIT University")
+                .build());
     }
 
-    private void seedOrRestoreStudent(User template, boolean forceRestore) {
-        String defaultPass = passwordEncoder.encode("password123");
-        userRepository.findByEmail(template.getEmail()).ifPresentOrElse(
-                existing -> {
-                    if (!forceRestore) return;
-                    existing.setName(template.getName());
-                    existing.setPassword(defaultPass);
-                    existing.setGender(template.getGender());
-                    existing.setDateOfBirth(template.getDateOfBirth());
-                    existing.setBio(template.getBio());
-                    existing.setInterests(new java.util.ArrayList<>(template.getInterests()));
-                    existing.setPhotoUrls(new java.util.ArrayList<>(template.getPhotoUrls()));
-                    existing.setRole(User.Role.USER);
-                    existing.setActive(true);
-                    existing.setApprovalStatus(User.ApprovalStatus.APPROVED);
-                    existing.setRejectionReason(null);
-                    existing.setDeletionRequested(false);
-                    existing.setDeletionRequestedAt(null);
-                    existing.setProfileComplete(true);
-                    existing.setCollege("KIIT University");
-                    userRepository.save(existing);
-                },
-                () -> {
-                    template.setPassword(defaultPass);
-                    template.setRole(User.Role.USER);
-                    template.setActive(true);
-                    template.setApprovalStatus(User.ApprovalStatus.APPROVED);
-                    template.setProfileComplete(true);
-                    template.setCollege("KIIT University");
-                    userRepository.save(template);
-                }
-        );
+    private void performOneTimeCleanResetPreservingAdmin() {
+        Boolean alreadyDone = Boolean.FALSE;
+        try {
+            alreadyDone = jdbcTemplate.queryForObject(
+                    "SELECT COALESCE(db_reset_v3_done, FALSE) FROM app_settings WHERE id = 1",
+                    Boolean.class
+            );
+        } catch (Exception ignored) {}
+
+        if (Boolean.TRUE.equals(alreadyDone)) {
+            return;
+        }
+
+        // Preserve the current customized Admin account (email & password stay untouched)
+        Long preservedAdminId = null;
+        if (envAdminEmail != null && !envAdminEmail.isBlank()) {
+            try {
+                preservedAdminId = jdbcTemplate.queryForObject(
+                        "SELECT id FROM users WHERE LOWER(email) = ? LIMIT 1",
+                        Long.class,
+                        envAdminEmail.toLowerCase().trim()
+                );
+            } catch (Exception ignored) {}
+        }
+        if (preservedAdminId == null) {
+            try {
+                preservedAdminId = jdbcTemplate.queryForObject(
+                        "SELECT id FROM users WHERE role = 'ADMIN' ORDER BY id ASC LIMIT 1",
+                        Long.class
+                );
+            } catch (Exception ignored) {}
+        }
+
+        // Clean all transactional tables in FK-safe order
+        String[] wipeTables = {
+                "messages",
+                "speed_chat_messages",
+                "speed_chat_sessions",
+                "post_likes",
+                "posts",
+                "likes",
+                "user_swipes",
+                "matches",
+                "email_verification_otps"
+        };
+        for (String table : wipeTables) {
+            try {
+                jdbcTemplate.execute("DELETE FROM " + table);
+            } catch (Exception ignored) {}
+        }
+
+        // Clean all non-admin users while keeping the preserved Admin account intact
+        if (preservedAdminId != null) {
+            try {
+                jdbcTemplate.update(
+                        "UPDATE users SET role = 'ADMIN', active = TRUE, approval_status = 'APPROVED', profile_complete = TRUE WHERE id = ?",
+                        preservedAdminId
+                );
+            } catch (Exception ignored) {}
+            try { jdbcTemplate.update("DELETE FROM user_interests WHERE user_id <> ?", preservedAdminId); } catch (Exception ignored) {}
+            try { jdbcTemplate.update("DELETE FROM user_photos WHERE user_id <> ?", preservedAdminId); } catch (Exception ignored) {}
+            try { jdbcTemplate.update("DELETE FROM users WHERE id <> ?", preservedAdminId); } catch (Exception ignored) {}
+        } else {
+            try { jdbcTemplate.execute("DELETE FROM user_interests"); } catch (Exception ignored) {}
+            try { jdbcTemplate.execute("DELETE FROM user_photos"); } catch (Exception ignored) {}
+            try { jdbcTemplate.execute("DELETE FROM users"); } catch (Exception ignored) {}
+        }
+
+        // Restore clean app settings & mark one-time reset complete
+        try {
+            jdbcTemplate.execute("DELETE FROM allowed_email_domains");
+            jdbcTemplate.execute("INSERT INTO allowed_email_domains (settings_id, domain) VALUES (1, 'kiit.ac.in')");
+        } catch (Exception ignored) {}
+        try {
+            jdbcTemplate.execute(
+                    "UPDATE app_settings SET default_daily_swipe_limit = 5, default_daily_speed_chat_limit = 100, " +
+                    "speed_chat_enabled = TRUE, db_reset_v3_done = TRUE WHERE id = 1"
+            );
+        } catch (Exception ignored) {}
+    }
+
+    private void seedUserIfNotExists(User user) {
+        if (!userRepository.existsByEmail(user.getEmail())) {
+            user.setApprovalStatus(User.ApprovalStatus.APPROVED);
+            userRepository.save(user);
+        }
     }
 }

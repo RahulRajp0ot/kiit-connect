@@ -43,8 +43,4 @@ public class AppSettings {
     @Column(name = "domain")
     @Builder.Default
     private Set<String> allowedDomains = new HashSet<>();
-
-    @Column(nullable = false)
-    @Builder.Default
-    private boolean recoveryV2Applied = false;
 }
