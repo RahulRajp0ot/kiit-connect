@@ -60,7 +60,11 @@ public class ProfileController {
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<UserDTO> getUserProfile(@PathVariable Long id) {
+    public ResponseEntity<UserDTO> getUserProfile(@AuthenticationPrincipal User currentUser,
+                                                 @PathVariable Long id) {
+        if (currentUser == null || (!currentUser.getId().equals(id) && currentUser.getRole() != User.Role.ADMIN)) {
+            throw new org.springframework.security.access.AccessDeniedException("You are not authorized to view this profile details.");
+        }
         return ResponseEntity.ok(profileService.getProfile(id));
     }
 

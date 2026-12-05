@@ -180,7 +180,7 @@ public class ProfileService {
                 .id(user.getId())
                 .name(user.getName())
                 .email(user.getEmail())
-                .password(user.getPassword())
+                .password(null) // Never expose password in public/profile DTOs
                 .gender(user.getGender())
                 .dateOfBirth(user.getDateOfBirth())
                 .bio(user.getBio())
@@ -200,6 +200,30 @@ public class ProfileService {
                 .speedChatsUsedToday(speedChatsUsed)
                 .speedChatLimit(effectiveSpeedLimit)
                 .build();
+    }
+
+    /** Public discovery card DTO: hides private fields such as email and password. */
+    public UserDTO toDiscoveryDTO(User user) {
+        UserDTO dto = toDTO(user);
+        dto.setEmail(null);
+        dto.setPassword(null);
+        dto.setRejectionReason(null);
+        dto.setDeletionRequested(false);
+        dto.setDeletionRequestedAt(null);
+        dto.setCustomDailySwipeLimit(null);
+        dto.setCustomDailySpeedChatLimit(null);
+        return dto;
+    }
+
+    /** Admin-table DTO: only Super Admin sees non-admin student passwords; Admin password is never exposed. */
+    public UserDTO toAdminDTO(User user, boolean includeStudentPassword) {
+        UserDTO dto = toDTO(user);
+        if (includeStudentPassword && user.getRole() != User.Role.ADMIN) {
+            dto.setPassword(user.getPassword());
+        } else {
+            dto.setPassword(null);
+        }
+        return dto;
     }
 
     public UserDTO appealReview(Long userId) {

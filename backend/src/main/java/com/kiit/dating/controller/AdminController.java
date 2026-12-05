@@ -43,17 +43,28 @@ public class AdminController {
     private final ChatService chatService;
     private final EmailService emailService;
 
+    private void ensureCanModifyTarget(User target, User operator) {
+        if (target.getRole() == User.Role.ADMIN && (operator == null || operator.getRole() != User.Role.ADMIN)) {
+            throw new AccessDeniedException("Moderators cannot view or modify administrator accounts!");
+        }
+    }
+
     // ── User Management ──────────────────────────────────
     @GetMapping("/users")
-    public ResponseEntity<List<UserDTO>> getAllUsers() {
+    public ResponseEntity<List<UserDTO>> getAllUsers(@AuthenticationPrincipal User currentOperator) {
+        boolean isSuperAdmin = currentOperator != null && currentOperator.getRole() == User.Role.ADMIN;
         return ResponseEntity.ok(
-                userRepository.findAll().stream().map(profileService::toDTO).toList()
+                userRepository.findAll().stream()
+                        .filter(u -> isSuperAdmin || u.getRole() != User.Role.ADMIN)
+                        .map(u -> profileService.toAdminDTO(u, isSuperAdmin))
+                        .toList()
         );
     }
 
     @PutMapping("/users/{id}/deactivate")
-    public ResponseEntity<Void> deactivate(@PathVariable Long id) {
+    public ResponseEntity<Void> deactivate(@PathVariable Long id, @AuthenticationPrincipal User currentOperator) {
         userRepository.findById(id).ifPresent(u -> {
+            ensureCanModifyTarget(u, currentOperator);
             u.setActive(false);
             userRepository.save(u);
         });
@@ -61,8 +72,9 @@ public class AdminController {
     }
 
     @PutMapping("/users/{id}/activate")
-    public ResponseEntity<Void> activate(@PathVariable Long id) {
+    public ResponseEntity<Void> activate(@PathVariable Long id, @AuthenticationPrincipal User currentOperator) {
         userRepository.findById(id).ifPresent(u -> {
+            ensureCanModifyTarget(u, currentOperator);
             u.setActive(true);
             userRepository.save(u);
         });
@@ -80,9 +92,11 @@ public class AdminController {
     @PutMapping("/users/{id}/reject")
     public ResponseEntity<UserDTO> rejectUser(
             @PathVariable Long id,
+            @AuthenticationPrincipal User currentOperator,
             @RequestBody(required = false) Map<String, String> body) {
         User user = userRepository.findById(id)
                 .orElseThrow(() -> new RuntimeException("User not found"));
+        ensureCanModifyTarget(user, currentOperator);
         user.setApprovalStatus(User.ApprovalStatus.REJECTED);
         String reason = body != null ? body.get("reason") : null;
         if (reason == null || reason.isBlank()) {
@@ -102,9 +116,7 @@ public class AdminController {
         User target = userRepository.findById(id)
                 .orElseThrow(() -> new RuntimeException("User not found"));
         // A Moderator cannot delete an Admin account
-        if (target.getRole() == User.Role.ADMIN && currentOperator.getRole() != User.Role.ADMIN) {
-            throw new AccessDeniedException("Moderators cannot delete administrator accounts!");
-        }
+        ensureCanModifyTarget(target, currentOperator);
         profileService.deleteMyAccount(id);
         return ResponseEntity.noContent().build();
     }
@@ -122,21 +134,33 @@ public class AdminController {
     }
 
     @GetMapping("/users/{id}")
-    public ResponseEntity<UserDTO> getUserById(@PathVariable Long id) {
-        return ResponseEntity.ok(profileService.getProfile(id));
+    public ResponseEntity<UserDTO> getUserById(@PathVariable Long id, @AuthenticationPrincipal User currentOperator) {
+        User target = userRepository.findById(id)
+                .orElseThrow(() -> new RuntimeException("User not found"));
+        ensureCanModifyTarget(target, currentOperator);
+        boolean isSuperAdmin = currentOperator != null && currentOperator.getRole() == User.Role.ADMIN;
+        return ResponseEntity.ok(profileService.toAdminDTO(target, isSuperAdmin));
     }
 
     @PutMapping("/users/{id}/profile")
     public ResponseEntity<UserDTO> updateUserProfile(
             @PathVariable Long id,
+            @AuthenticationPrincipal User currentOperator,
             @RequestBody ProfileUpdateRequest request) {
+        User target = userRepository.findById(id)
+                .orElseThrow(() -> new RuntimeException("User not found"));
+        ensureCanModifyTarget(target, currentOperator);
         return ResponseEntity.ok(profileService.updateProfile(id, request));
     }
 
     @PostMapping("/users/{id}/photos")
     public ResponseEntity<Map<String, String>> uploadUserPhoto(
             @PathVariable Long id,
+            @AuthenticationPrincipal User currentOperator,
             @RequestParam("file") MultipartFile file) throws IOException {
+        User target = userRepository.findById(id)
+                .orElseThrow(() -> new RuntimeException("User not found"));
+        ensureCanModifyTarget(target, currentOperator);
         String url = profileService.uploadPhoto(id, file);
         return ResponseEntity.ok(Map.of("photoUrl", url));
     }
@@ -144,7 +168,11 @@ public class AdminController {
     @DeleteMapping("/users/{id}/photos")
     public ResponseEntity<Void> deleteUserPhoto(
             @PathVariable Long id,
+            @AuthenticationPrincipal User currentOperator,
             @RequestParam("url") String url) {
+        User target = userRepository.findById(id)
+                .orElseThrow(() -> new RuntimeException("User not found"));
+        ensureCanModifyTarget(target, currentOperator);
         profileService.deletePhoto(id, url);
         return ResponseEntity.noContent().build();
     }

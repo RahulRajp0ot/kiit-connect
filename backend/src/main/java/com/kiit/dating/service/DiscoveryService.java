@@ -47,7 +47,7 @@ public class DiscoveryService {
 
         return userRepository.findDiscoverableUsers(currentUserId, current.getGender(), User.ApprovalStatus.APPROVED)
                 .stream()
-                .map(profileService::toDTO)
+                .map(profileService::toDiscoveryDTO)
                 .toList();
     }
 
