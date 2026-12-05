@@ -241,6 +241,54 @@ import { AuthService } from '../../core/services/auth.service';
           </div>
         </div>
 
+        <!-- Section 2.5: Student OTP Support (Super Admin Only) -->
+        <mat-card class="control-card compact" *ngIf="auth.isSuperAdmin()" style="margin-bottom: 24px;">
+          <div class="card-top">
+            <div class="card-icon-wrap" style="background: #ede9fe; color: #7c3aed;">
+              <mat-icon>mark_email_read</mat-icon>
+            </div>
+            <div>
+              <h3 class="card-heading">Student OTP Support</h3>
+              <p class="card-subheading">Generate or view 6-digit OTP to share manually if a student didn't receive email</p>
+            </div>
+          </div>
+
+          <div class="add-domain-row">
+            <mat-form-field appearance="outline" class="domain-input">
+              <mat-label>Student Email</mat-label>
+              <input matInput [(ngModel)]="otpTargetEmail" placeholder="roll@kiit.ac.in" (keydown.enter)="generateStudentOtp()">
+            </mat-form-field>
+            <button mat-raised-button color="primary" class="add-dom-btn" (click)="generateStudentOtp()" [disabled]="generatingOtp || !otpTargetEmail.trim()">
+              {{ generatingOtp ? 'Generating...' : 'Generate OTP' }}
+            </button>
+          </div>
+
+          <div *ngIf="generatedOtpResult" style="margin-top: 8px; padding: 10px 14px; border-radius: 10px; background: #f5f3ff; border: 1px dashed #8b5cf6; display: flex; align-items: center; justify-content: space-between;">
+            <div>
+              <div style="font-size: 0.8rem; color: #5b21b6; font-weight: 600;">{{ generatedOtpResult.email }}</div>
+              <div style="font-size: 1.35rem; font-weight: 800; letter-spacing: 4px; color: #1e1b4b;">{{ generatedOtpResult.otp }}</div>
+            </div>
+            <span style="font-size: 0.75rem; color: #6d28d9; font-weight: 600;">Valid 10 min</span>
+          </div>
+
+          <div style="margin-top: 12px; display: flex; justify-content: space-between; align-items: center;">
+            <span style="font-size: 0.8rem; font-weight: 700; color: #475569;">Recent Student OTPs ({{ recentOtps.length }})</span>
+            <button mat-button style="font-size: 0.78rem; line-height: 26px; height: 28px;" (click)="loadRecentOtps()">
+              <mat-icon style="font-size: 16px; width: 16px; height: 16px;">refresh</mat-icon> Refresh
+            </button>
+          </div>
+
+          <div *ngIf="recentOtps.length > 0" style="max-height: 170px; overflow-y: auto; margin-top: 6px; border: 1px solid #e2e8f0; border-radius: 10px; padding: 6px 12px;">
+            <div *ngFor="let o of recentOtps" style="display: flex; justify-content: space-between; align-items: center; padding: 5px 0; border-bottom: 1px solid #f1f5f9; font-size: 0.82rem;">
+              <span style="color: #334155; font-weight: 500;">{{ o.email }}</span>
+              <span style="font-family: monospace; font-weight: 800; color: #0f172a; background: #f1f5f9; padding: 2px 8px; border-radius: 6px; letter-spacing: 1px;">{{ o.otp }}</span>
+              <span [style.color]="o.used ? '#64748b' : (o.expired ? '#ef4444' : '#10b981')" style="font-weight: 700;">
+                {{ o.used ? 'Used' : (o.expired ? 'Expired' : 'Active') }}
+              </span>
+            </div>
+          </div>
+        </mat-card>
+
         <!-- Section 3: Student Management & Per-User Specific Limits Table -->
         <mat-card class="table-card">
           <div class="table-card-header">
@@ -2305,6 +2353,10 @@ export class AdminComponent implements OnInit {
   };
 
   newDomain = '';
+  otpTargetEmail = '';
+  generatedOtpResult: any = null;
+  generatingOtp = false;
+  recentOtps: any[] = [];
 
   activeTab: 'students' | 'pendingMatches' | 'speedChat' | 'matchedChats' = 'students';
   speedChatSessions: any[] = [];
@@ -2336,6 +2388,9 @@ export class AdminComponent implements OnInit {
   constructor(private api: ApiService, public auth: AuthService, private snack: MatSnackBar) {}
 
   ngOnInit() {
+    if (this.auth.isSuperAdmin()) {
+      this.loadRecentOtps();
+    }
     this.loadAllData();
     this.loadPendingMatches();
     this.loadMatchedChats();
@@ -2434,6 +2489,34 @@ export class AdminComponent implements OnInit {
       next: (res: any) => {
         this.settings = res;
         this.snack.open(`Domain @${domain} removed`, 'OK', { duration: 2000 });
+      }
+    });
+  }
+
+  loadRecentOtps() {
+    this.api.adminGetRecentOtps().subscribe({
+      next: (list: any[]) => {
+        this.recentOtps = list || [];
+      },
+      error: () => {}
+    });
+  }
+
+  generateStudentOtp() {
+    const email = this.otpTargetEmail?.trim();
+    if (!email) return;
+    this.generatingOtp = true;
+    this.api.adminGenerateOtp(email).subscribe({
+      next: (res: any) => {
+        this.generatingOtp = false;
+        this.generatedOtpResult = res;
+        this.otpTargetEmail = '';
+        this.snack.open(`OTP ${res.otp} generated for ${res.email}!`, 'OK', { duration: 4000 });
+        this.loadRecentOtps();
+      },
+      error: (err: any) => {
+        this.generatingOtp = false;
+        this.snack.open(err?.error?.message || 'Failed to generate OTP', 'Dismiss', { duration: 3000 });
       }
     });
   }

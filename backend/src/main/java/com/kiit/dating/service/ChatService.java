@@ -38,6 +38,7 @@ public class ChatService {
     private final UserRepository userRepository;
     private final SimpMessagingTemplate messagingTemplate;
     private final Cloudinary cloudinary;
+    private final WebPushService webPushService;
 
     @Value("${cloudinary.cloud-name:}")
     private String cloudName;
@@ -101,6 +102,25 @@ public class ChatService {
         // Broadcast to WebSocket topic so both users receive it in real time
         try {
             messagingTemplate.convertAndSend("/topic/match/" + matchId, dto);
+        } catch (Exception ignored) {}
+
+        // Trigger Web Push Notification to receiver's phone/browser
+        try {
+            String preview;
+            if (imageUrl != null && !imageUrl.isBlank() && trimmedContent == null) {
+                preview = "📷 Sent you a photo";
+            } else if (trimmedContent != null) {
+                preview = trimmedContent.length() > 100 ? trimmedContent.substring(0, 97) + "..." : trimmedContent;
+            } else {
+                preview = "Sent you a new message";
+            }
+            webPushService.sendNotificationToUser(
+                    receiver.getId(),
+                    sender.getName() + " · KIIT Connects",
+                    preview,
+                    "/chat/" + matchId,
+                    "match-" + matchId
+            );
         } catch (Exception ignored) {}
 
         return dto;

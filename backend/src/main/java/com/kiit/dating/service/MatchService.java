@@ -26,6 +26,7 @@ public class MatchService {
     private final UserRepository userRepository;
     private final LikeRepository likeRepository;
     private final SimpMessagingTemplate messagingTemplate;
+    private final WebPushService webPushService;
 
     @Transactional(readOnly = true)
     public List<MatchDTO> getMatches(Long userId) {
@@ -52,7 +53,26 @@ public class MatchService {
                 .orElseThrow(() -> new IllegalArgumentException("Match not found: " + matchId));
         match.setStatus(Match.Status.APPROVED);
         match.setMatchedAt(LocalDateTime.now());
-        return toAdminDTO(matchRepository.save(match));
+        Match saved = matchRepository.save(match);
+
+        try {
+            webPushService.sendNotificationToUser(
+                    saved.getUserA().getId(),
+                    "🎉 New Match on KIIT Connects!",
+                    "You matched with " + saved.getUserB().getName() + "! Say hi 💬",
+                    "/chat/" + saved.getId(),
+                    "new-match-" + saved.getId()
+            );
+            webPushService.sendNotificationToUser(
+                    saved.getUserB().getId(),
+                    "🎉 New Match on KIIT Connects!",
+                    "You matched with " + saved.getUserA().getName() + "! Say hi 💬",
+                    "/chat/" + saved.getId(),
+                    "new-match-" + saved.getId()
+            );
+        } catch (Exception ignored) {}
+
+        return toAdminDTO(saved);
     }
 
     @Transactional

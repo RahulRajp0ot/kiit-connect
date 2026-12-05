@@ -9,6 +9,7 @@ import com.kiit.dating.repository.AppSettingsRepository;
 import com.kiit.dating.repository.LikeRepository;
 import com.kiit.dating.repository.MatchRepository;
 import com.kiit.dating.repository.MessageRepository;
+import com.kiit.dating.repository.PushSubscriptionRepository;
 import com.kiit.dating.repository.SpeedChatSessionRepository;
 import com.kiit.dating.repository.UserRepository;
 import com.kiit.dating.repository.UserSwipeRepository;
@@ -41,6 +42,7 @@ public class ProfileService {
     private final UserSwipeRepository userSwipeRepository;
     private final SpeedChatSessionRepository speedChatSessionRepository;
     private final AppSettingsRepository appSettingsRepository;
+    private final PushSubscriptionRepository pushSubscriptionRepository;
 
     @Value("${cloudinary.cloud-name:}")
     private String cloudName;
@@ -50,6 +52,7 @@ public class ProfileService {
 
     @Transactional
     public void deleteMyAccount(Long userId) {
+        pushSubscriptionRepository.deleteAllByUserId(userId);
         messageRepository.deleteAllByUserId(userId);
         matchRepository.deleteAllByUserId(userId);
         likeRepository.deleteAllByUserId(userId);

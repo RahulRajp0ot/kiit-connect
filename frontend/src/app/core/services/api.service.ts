@@ -163,6 +163,26 @@ export class ApiService {
   adminRemoveDomain(domain: string): Observable<any> {
     return this.http.delete(`${this.base}/admin/settings/domains/${encodeURIComponent(domain)}`);
   }
+  adminGetRecentOtps(): Observable<any[]> {
+    return this.http.get<any[]>(`${this.base}/admin/otps`);
+  }
+  adminGenerateOtp(email: string): Observable<any> {
+    return this.http.post<any>(`${this.base}/admin/otps/generate`, { email });
+  }
+
+  // Push Notifications (VAPID Web Push)
+  getVapidPublicKey(): Observable<{ publicKey: string }> {
+    return this.http.get<{ publicKey: string }>(`${this.base}/push/public-key`);
+  }
+  subscribePush(subscription: any): Observable<any> {
+    return this.http.post<any>(`${this.base}/push/subscribe`, subscription);
+  }
+  unsubscribePush(endpoint: string): Observable<any> {
+    return this.http.post<any>(`${this.base}/push/unsubscribe`, { endpoint });
+  }
+  sendTestPush(): Observable<any> {
+    return this.http.post<any>(`${this.base}/push/test`, {});
+  }
 
   // Admin User Profile Management
   adminGetUser(id: number): Observable<any> {

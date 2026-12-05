@@ -47,7 +47,13 @@ public class DataInitializer implements CommandLineRunner {
             jdbcTemplate.execute("ALTER TABLE matches DROP CONSTRAINT IF EXISTS matches_status_check");
         } catch (Exception ignored) {}
 
-        // Ensure app_settings row exists and add one-time clean reset marker
+        // Ensure app_settings columns & row exist and add one-time clean reset marker
+        try {
+            jdbcTemplate.execute("ALTER TABLE app_settings ADD COLUMN IF NOT EXISTS vapid_public_key VARCHAR(500)");
+        } catch (Exception ignored) {}
+        try {
+            jdbcTemplate.execute("ALTER TABLE app_settings ADD COLUMN IF NOT EXISTS vapid_private_key VARCHAR(500)");
+        } catch (Exception ignored) {}
         try {
             adminSettingsService.getSettings();
         } catch (Exception ignored) {}

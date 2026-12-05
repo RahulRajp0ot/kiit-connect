@@ -1,18 +1,20 @@
-import { Component } from '@angular/core';
+import { Component, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterOutlet, RouterLink, RouterLinkActive } from '@angular/router';
 import { MatToolbarModule } from '@angular/material/toolbar';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatMenuModule } from '@angular/material/menu';
+import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { AuthService } from './core/services/auth.service';
+import { PushNotificationService } from './core/services/push-notification.service';
 
 @Component({
   selector: 'app-root',
   standalone: true,
   imports: [
     CommonModule, RouterOutlet, RouterLink, RouterLinkActive,
-    MatToolbarModule, MatButtonModule, MatIconModule, MatMenuModule
+    MatToolbarModule, MatButtonModule, MatIconModule, MatMenuModule, MatSnackBarModule
   ],
   template: `
     <header class="navbar-wrapper" *ngIf="auth.isLoggedIn()">
@@ -58,6 +60,14 @@ import { AuthService } from './core/services/auth.service';
 
         <!-- Right User Actions -->
         <div class="user-actions">
+          <button mat-icon-button
+                  *ngIf="push.supported"
+                  (click)="toggleNotifications()"
+                  [disabled]="push.loading"
+                  [title]="push.subscribed ? 'Chat notifications ON (click to turn off)' : 'Enable browser chat notifications'"
+                  [style.color]="push.subscribed ? '#10b981' : '#64748b'">
+            <mat-icon>{{ push.subscribed ? 'notifications_active' : 'notifications_none' }}</mat-icon>
+          </button>
           <button mat-icon-button [matMenuTriggerFor]="userMenu" class="avatar-btn" aria-label="Account menu">
             <mat-icon class="avatar-icon">account_circle</mat-icon>
           </button>
@@ -66,6 +76,12 @@ import { AuthService } from './core/services/auth.service';
               <span class="user-name">{{ user.name }}</span>
               <span class="user-email">{{ user.email }}</span>
             </div>
+            <button mat-menu-item *ngIf="push.supported" (click)="toggleNotifications()">
+              <mat-icon [style.color]="push.subscribed ? '#10b981' : '#ff4b72'">
+                {{ push.subscribed ? 'notifications_active' : 'notifications' }}
+              </mat-icon>
+              <span>{{ push.subscribed ? 'Notifications: ON' : 'Enable Notifications' }}</span>
+            </button>
             <button mat-menu-item routerLink="/profile">
               <mat-icon>edit</mat-icon>
               <span>Edit Profile</span>
@@ -414,6 +430,28 @@ import { AuthService } from './core/services/auth.service';
     }
   `]
 })
-export class AppComponent {
-  constructor(public auth: AuthService) {}
+export class AppComponent implements OnInit {
+  constructor(
+    public auth: AuthService,
+    public push: PushNotificationService,
+    private snack: MatSnackBar
+  ) {}
+
+  ngOnInit() {
+    this.auth.currentUser$.subscribe((u) => {
+      if (u?.token) {
+        this.push.initIfGranted();
+      }
+    });
+  }
+
+  async toggleNotifications() {
+    if (this.push.subscribed) {
+      await this.push.disableNotifications();
+      this.snack.open('Browser notifications turned off.', 'OK', { duration: 2500 });
+      return;
+    }
+    const res = await this.push.enableNotifications();
+    this.snack.open(res.message, 'OK', { duration: 4000 });
+  }
 }

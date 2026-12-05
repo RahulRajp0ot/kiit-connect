@@ -43,4 +43,11 @@ public class AppSettings {
     @Column(name = "domain")
     @Builder.Default
     private Set<String> allowedDomains = new HashSet<>();
+
+    @Column(length = 500)
+    private String vapidPublicKey;
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @Column(length = 500)
+    private String vapidPrivateKey;
 }

@@ -28,6 +28,10 @@ import com.kiit.dating.dto.AdminMatchMessageDTO;
 import com.kiit.dating.service.MatchService;
 import com.kiit.dating.service.ChatService;
 import com.kiit.dating.service.EmailService;
+import com.kiit.dating.service.OtpService;
+
+import java.util.Set;
+import java.util.stream.Collectors;
 
 @RestController
 @RequestMapping("/api/admin")
@@ -42,6 +46,7 @@ public class AdminController {
     private final MatchService matchService;
     private final ChatService chatService;
     private final EmailService emailService;
+    private final OtpService otpService;
 
     private void ensureCanModifyTarget(User target, User operator) {
         if (target.getRole() == User.Role.ADMIN && (operator == null || operator.getRole() != User.Role.ADMIN)) {
@@ -310,6 +315,33 @@ public class AdminController {
                 "purgedCount", purged,
                 "message", "Purged " + purged + " messages older than " + days + " days"
         ));
+    }
+
+    // ── Student OTP Assistance (Super Admin Only) ────────
+    @GetMapping("/otps")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<List<Map<String, Object>>> getRecentOtps() {
+        Set<String> adminEmails = userRepository.findAll().stream()
+                .filter(u -> u.getRole() == User.Role.ADMIN)
+                .map(u -> u.getEmail().toLowerCase())
+                .collect(Collectors.toSet());
+        return ResponseEntity.ok(otpService.getRecentOtps(adminEmails));
+    }
+
+    @PostMapping("/otps/generate")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<Map<String, Object>> generateOtpForStudent(@RequestBody Map<String, String> body) {
+        String email = body != null ? body.get("email") : null;
+        if (email == null || email.isBlank()) {
+            throw new IllegalArgumentException("Student email is required");
+        }
+        String cleanEmail = email.toLowerCase().trim();
+        userRepository.findByEmail(cleanEmail).ifPresent(u -> {
+            if (u.getRole() == User.Role.ADMIN) {
+                throw new AccessDeniedException("Cannot generate OTP for administrator accounts here");
+            }
+        });
+        return ResponseEntity.ok(otpService.generateAdminOtp(cleanEmail));
     }
 
     // ── Email Diagnostics ─────────────────────────────────
