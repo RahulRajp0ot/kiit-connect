@@ -70,6 +70,66 @@ public class AdminController {
         return ResponseEntity.ok(Map.of("success", true, "message", "Admin password changed successfully."));
     }
 
+    @PutMapping("/users/{id}/reset-password")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<UserDTO> resetUserPassword(
+            @PathVariable Long id,
+            @RequestBody Map<String, String> body) {
+        String newPassword = body.get("newPassword");
+        if (newPassword == null || newPassword.trim().length() < 6) {
+            throw new IllegalArgumentException("New password must be at least 6 characters long");
+        }
+        User target = userRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("User not found"));
+        target.setPassword(passwordEncoder.encode(newPassword.trim()));
+        return ResponseEntity.ok(profileService.toDTO(userRepository.save(target)));
+    }
+
+    @PostMapping("/recovery/demote-all-staff")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<Map<String, Object>> demoteAllStaff(@AuthenticationPrincipal User currentUser) {
+        int count = 0;
+        for (User u : userRepository.findAll()) {
+            if (!u.getId().equals(currentUser.getId()) && u.getRole() != User.Role.USER) {
+                u.setRole(User.Role.USER);
+                userRepository.save(u);
+                count++;
+            }
+        }
+        return ResponseEntity.ok(Map.of(
+                "success", true,
+                "demotedCount", count,
+                "message", "Demoted " + count + " unauthorized Admin/Moderator account(s) back to Student."
+        ));
+    }
+
+    @PostMapping("/recovery/restore-all-students")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<Map<String, Object>> restoreAllStudents() {
+        int count = 0;
+        for (User u : userRepository.findAll()) {
+            if (u.getRole() == User.Role.ADMIN) continue;
+            boolean changed = !u.isActive()
+                    || u.getApprovalStatus() != User.ApprovalStatus.APPROVED
+                    || u.isDeletionRequested()
+                    || u.getRejectionReason() != null;
+            if (changed) {
+                u.setActive(true);
+                u.setApprovalStatus(User.ApprovalStatus.APPROVED);
+                u.setRejectionReason(null);
+                u.setDeletionRequested(false);
+                u.setDeletionRequestedAt(null);
+                userRepository.save(u);
+                count++;
+            }
+        }
+        return ResponseEntity.ok(Map.of(
+                "success", true,
+                "restoredCount", count,
+                "message", "Restored & approved " + count + " blocked/rejected student account(s)."
+        ));
+    }
+
     // ── User Management ──────────────────────────────────
     @GetMapping("/users")
     public ResponseEntity<List<UserDTO>> getAllUsers() {

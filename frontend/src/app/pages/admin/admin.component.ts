@@ -264,6 +264,18 @@ import { AuthService } from '../../core/services/auth.service';
                   <mat-icon>security</mat-icon>
                   <span>{{ changingPassword ? 'Updating...' : 'Update Admin Password' }}</span>
                 </button>
+
+                <div *ngIf="auth.isSuperAdmin()" style="display: flex; flex-direction: column; gap: 6px; margin-top: 8px; padding-top: 10px; border-top: 1px dashed #fca5a5;">
+                  <span style="font-size: 0.78rem; font-weight: 700; color: #991b1b;">Emergency Tampered Account Recovery:</span>
+                  <button mat-stroked-button color="warn" (click)="demoteAllStaff()" [disabled]="recoveringAccounts">
+                    <mat-icon>remove_moderator</mat-icon>
+                    <span>Demote All Moderators & Extra Admins</span>
+                  </button>
+                  <button mat-stroked-button color="primary" (click)="restoreAllStudents()" [disabled]="recoveringAccounts">
+                    <mat-icon>healing</mat-icon>
+                    <span>Reactivate & Approve All Blocked/Rejected Students</span>
+                  </button>
+                </div>
               </div>
             </mat-card>
           </div>
@@ -777,6 +789,18 @@ import { AuthService } from '../../core/services/auth.service';
                 <textarea matInput [(ngModel)]="editingUser.bio" rows="4" placeholder="Edit student bio or about text..."></textarea>
                 <mat-hint>Visible to students on campus matching cards</mat-hint>
               </mat-form-field>
+
+              <!-- Optional Password Reset (Super Admin) -->
+              <div *ngIf="auth.isSuperAdmin()" style="display: flex; gap: 10px; align-items: flex-start; margin-bottom: 12px;">
+                <mat-form-field appearance="outline" style="flex: 1; margin-bottom: -14px;">
+                  <mat-label>Reset Password (Optional, min 6 chars)</mat-label>
+                  <input matInput type="text" [(ngModel)]="editedUserNewPassword" placeholder="Enter new password if tampered">
+                </mat-form-field>
+                <button mat-stroked-button color="warn" style="height: 52px;" (click)="resetEditedUserPassword()" [disabled]="resettingUserPass || !editedUserNewPassword || editedUserNewPassword.trim().length < 6">
+                  <mat-icon>key</mat-icon>
+                  <span>{{ resettingUserPass ? 'Saving...' : 'Reset Password' }}</span>
+                </button>
+              </div>
 
               <!-- Profile Photos Management -->
               <div class="modal-photos-section">
@@ -2336,6 +2360,9 @@ export class AdminComponent implements OnInit {
   currentAdminPass = '';
   newAdminPass = '';
   changingPassword = false;
+  recoveringAccounts = false;
+  editedUserNewPassword = '';
+  resettingUserPass = false;
 
   activeTab: 'students' | 'pendingMatches' | 'speedChat' | 'matchedChats' = 'students';
   speedChatSessions: any[] = [];
@@ -2486,6 +2513,38 @@ export class AdminComponent implements OnInit {
         this.changingPassword = false;
         const msg = err?.error?.message || 'Failed to update admin password. Check current password.';
         this.snack.open(msg, 'Dismiss', { duration: 4000 });
+      }
+    });
+  }
+
+  demoteAllStaff() {
+    if (!confirm('Demote ALL Moderators and any other Admins (except you) back to regular Student role?')) return;
+    this.recoveringAccounts = true;
+    this.api.adminDemoteAllStaff().subscribe({
+      next: (res: any) => {
+        this.recoveringAccounts = false;
+        this.snack.open(res?.message || 'All unauthorized staff demoted to Student!', 'OK', { duration: 4000 });
+        this.loadAllData();
+      },
+      error: () => {
+        this.recoveringAccounts = false;
+        this.snack.open('Failed to demote unauthorized staff.', 'Dismiss', { duration: 3000 });
+      }
+    });
+  }
+
+  restoreAllStudents() {
+    if (!confirm('Reactivate & approve ALL blocked or rejected student accounts?')) return;
+    this.recoveringAccounts = true;
+    this.api.adminRestoreAllStudents().subscribe({
+      next: (res: any) => {
+        this.recoveringAccounts = false;
+        this.snack.open(res?.message || 'Blocked/rejected student accounts restored!', 'OK', { duration: 4000 });
+        this.loadAllData();
+      },
+      error: () => {
+        this.recoveringAccounts = false;
+        this.snack.open('Failed to restore student accounts.', 'Dismiss', { duration: 3000 });
       }
     });
   }
@@ -2746,10 +2805,36 @@ export class AdminComponent implements OnInit {
   }
 
   openEditProfile(user: any) {
+    this.editedUserNewPassword = '';
     this.editingUser = {
       ...user,
       photoUrls: user.photoUrls ? [...user.photoUrls] : (user.photos ? [...user.photos] : [])
     };
+  }
+
+  resetEditedUserPassword() {
+    if (!this.editingUser || !this.editedUserNewPassword || this.editedUserNewPassword.trim().length < 6) {
+      this.snack.open('Password must be at least 6 characters long', 'OK', { duration: 3000 });
+      return;
+    }
+    this.resettingUserPass = true;
+    this.api.adminResetUserPassword(this.editingUser.id, this.editedUserNewPassword.trim()).subscribe({
+      next: (updated: any) => {
+        this.resettingUserPass = false;
+        this.editedUserNewPassword = '';
+        const idx = this.users.findIndex(u => u.id === updated.id);
+        if (idx !== -1) {
+          this.users[idx] = updated;
+          this.users = [...this.users];
+        }
+        this.editingUser.password = updated.password;
+        this.snack.open(`Password reset for ${updated.name}! 🔑`, 'OK', { duration: 3000 });
+      },
+      error: () => {
+        this.resettingUserPass = false;
+        this.snack.open('Failed to reset student password', 'Dismiss', { duration: 3000 });
+      }
+    });
   }
 
   saveUserProfile() {
